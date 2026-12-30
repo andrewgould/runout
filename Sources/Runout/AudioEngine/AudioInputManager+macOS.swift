@@ -67,7 +67,8 @@ final class MacAudioInputManager: AudioInputManager {
         // ("CADefaultDeviceAggregate"), and explicitly setting kAudioOutputUnitProperty_CurrentDevice
         // — even to that same physical device — has been observed (macOS 26, 2026-07) to stop tap
         // delivery entirely, silently recording nothing. Verified against real hardware; see
-        // docs/IMPROVEMENT_PLAN.md P0-1's PR.
+        // docs/IMPROVEMENT_PLAN.md P0-1's PR. This relies on `engine` being new: one that had been
+        // given another device would stay on it.
         if device.id == systemDefaultDeviceID() {
             return
         }

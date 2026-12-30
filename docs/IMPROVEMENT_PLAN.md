@@ -44,6 +44,15 @@ members of the same "recording fails silently" bug class, all addressed in the s
 
 ## P1-5 — Non-default input device selection is broken on macOS 26
 
+**Resolved (2026-12-30, macOS 27.3.1).** It's a race, not a broken API: about 0.2 s after the
+engine starts on a chosen device, macOS reconfigures it and posts `AVAudioEngineConfigurationChange`.
+That can stop the engine before the first buffer, and it then delivers nothing: 10 of 15 trials with
+a bare engine. `RecordingSession` itself didn't hit the race in a dozen takes, but with the stop
+forced it recorded nothing, and now recovers by starting again if no audio has arrived yet. The same
+testing found
+that a reused engine stayed on the previous device after switching back to the system default, so
+each recording now gets a new engine. Not re-tested on macOS 26. Original findings:
+
 Verified on real hardware (2026-07-12): any explicit device set on the engine's input unit — via
 the legacy property or `AUAudioUnit.setDeviceID`, before `prepare()`/`start()`, to any device —
 results in zero tap callbacks on this OS version, while the untouched default-device aggregate
@@ -61,6 +70,9 @@ where the OS genuinely can't — the UI explains the limitation and the workarou
 wastes a take.
 
 ## P1-6 — pause()/resume() may not reliably resume frame delivery on this macOS build
+
+**Not reproduced (2026-12-30, macOS 27.3.1).** Every pause and resume across four input devices
+carried on delivering audio. Left as is: the stall monitor still catches it. Original findings:
 
 Discovered while verifying P2-3's continuous stall monitor (2026-07-13): in one real-hardware
 run, `pauseRecording()` followed by `resumeRecording()` on the system-default device resulted in
