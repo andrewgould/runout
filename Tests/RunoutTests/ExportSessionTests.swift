@@ -17,6 +17,29 @@ final class ExportSessionTests: XCTestCase {
         XCTAssertEqual(folder.deletingLastPathComponent().lastPathComponent, "Runout")
     }
 
+    func testTheDestinationCannotChangeDuringAnExport() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // The recording doesn't exist, so the track fails, but the batch still runs to the end.
+        let session = ExportSession(
+            recordingURL: folder.appendingPathComponent("missing.flac"),
+            bitDepth: 16,
+            tracks: [Track(sideID: UUID(), startSample: 0, endSample: 10, title: "One", trackNumber: 1)],
+            albumMetadata: AlbumMetadata(),
+            coverArtURL: nil
+        )
+        session.chooseDestination(folder)
+
+        let export = Task { await session.exportAll() }
+        while !session.isExporting { await Task.yield() }
+        session.chooseDestination(FileManager.default.temporaryDirectory)
+        XCTAssertEqual(session.destinationFolder, folder)
+
+        await export.value
+        session.chooseDestination(FileManager.default.temporaryDirectory)
+        XCTAssertEqual(session.destinationFolder, FileManager.default.temporaryDirectory)
+    }
+
     /// Without this the default destination is refused by the sandbox and every export fails. Unit
     /// tests run unsandboxed, so they can't see that happen.
     func testTheMacAppMayWriteToTheMusicFolder() throws {

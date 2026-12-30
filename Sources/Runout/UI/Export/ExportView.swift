@@ -110,6 +110,7 @@ private struct ExportWorkspaceView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Button("Choose…") { isChoosingDestination = true }
+                .disabled(session.isExporting)
         }
     }
 

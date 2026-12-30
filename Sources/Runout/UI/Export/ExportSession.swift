@@ -69,6 +69,8 @@ final class ExportSession: ObservableObject {
     /// Export to a folder from the system picker. Access to one outside the app's container has to
     /// be asked for, and held for as long as it might be written to.
     func chooseDestination(_ folder: URL) {
+        // A running export is still writing to the current folder, so its access has to stay.
+        guard !isExporting else { return }
         accessedFolder?.stopAccessingSecurityScopedResource()
         accessedFolder = folder.startAccessingSecurityScopedResource() ? folder : nil
         destinationFolder = folder
