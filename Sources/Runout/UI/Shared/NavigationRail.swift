@@ -56,7 +56,11 @@ struct NavigationRail: View {
         .padding(.vertical, 24)
         .frame(width: 84)
         .frame(maxHeight: .infinity)
-        .background(Color.black.opacity(0.85))
+        // Not under the top safe area: on iPad that's the title bar, whose dark text would sit on it.
+        .background(Color.black.opacity(0.85), ignoresSafeAreaEdges: [.leading, .bottom])
+        // The rail is dark in both appearances, so its icons need the dark-mode greys. The
+        // light-mode ones are close to invisible here.
+        .environment(\.colorScheme, .dark)
     }
 }
 
