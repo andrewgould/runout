@@ -12,9 +12,9 @@ Runout is built following the milestone plan in [`docs/ROADMAP.md`](docs/ROADMAP
 
 ## Releasing (maintainer only)
 
-1. Add a `## X.Y.Z` section to [`CHANGELOG.md`](CHANGELOG.md) saying what changed for someone using the app. It becomes the release notes, and the workflow refuses to release without it.
+1. Add a `## X.Y.Z` section to [`CHANGELOG.md`](CHANGELOG.md) saying what changed for someone using the app. It becomes the release notes, and the workflow refuses to release without it. Get it onto `main` before tagging: the workflow reads the changelog as it is at the tag.
 2. Check the package locally: `scripts/package-mac.sh X.Y.Z` builds `build/Runout-X.Y.Z.dmg`. Without a `SIGN_IDENTITY` it's signed ad hoc, which is fine for trying it on the same Mac but not for sharing.
-3. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. From an up-to-date `main`, push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 The tag triggers `.github/workflows/release.yml`, which runs the tests, then uses the same script to build `RunoutMac`, sign it with a **Developer ID Application** certificate, notarize it with Apple and package a DMG, and attaches that to a GitHub Release. The tag is the only place the version is set; the build number is the commit count.
 
