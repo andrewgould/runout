@@ -29,7 +29,7 @@ enum RecordingError: Error, LocalizedError {
 }
 
 /// Coordinates the input device, level metering, and file writing behind Screen 1
-/// (docs/UI_SPEC.md). Owns the one `AVAudioEngine` instance for a recording session.
+/// (docs/UI_SPEC.md). Owns the `AVAudioEngine`, a new one for each recording.
 ///
 /// Records native FLAC (see RecordingWriter). `audioSettings` (sample rate × bit depth × channel
 /// count, docs/FEATURES.md §1) is the format actually written: the tap runs at the device's own
@@ -48,7 +48,11 @@ final class RecordingSession: ObservableObject {
     @Published private(set) var diskSpaceWarning: String?
     @Published private(set) var lastError: String?
 
-    private let engine = AVAudioEngine()
+    /// Replaced for every recording. An engine stays on the last device it was explicitly given, and
+    /// the system default is never explicitly set (see MacAudioInputManager), so a reused engine
+    /// would go on recording from the previous device after the user switched back to the default.
+    private var engine = AVAudioEngine()
+    private var configurationChangeObserver: NSObjectProtocol?
     private let inputManager: AudioInputManager = PlatformAudioInputManager()
     private let levelMeter = LevelMeter()
     private let writer = RecordingWriter()
@@ -141,6 +145,7 @@ final class RecordingSession: ObservableObject {
             return
         }
         do {
+            engine = AVAudioEngine()
             try inputManager.applyInputDevice(device, to: engine)
             let inputFormat = engine.inputNode.outputFormat(forBus: 0)
 
@@ -182,6 +187,7 @@ final class RecordingSession: ObservableObject {
                 feed.yield(copy)
             }
 
+            observeConfigurationChanges()
             engine.prepare()
             try engine.start()
 
@@ -195,7 +201,39 @@ final class RecordingSession: ObservableObject {
             startStallMonitor()
             lastError = nil
         } catch {
+            stopObservingConfigurationChanges()
             lastError = error.localizedDescription
+        }
+    }
+
+    /// Choosing a device makes macOS reconfigure it a moment after the engine starts, and that
+    /// often stops the engine before it has delivered anything, so it has to be started again.
+    ///
+    /// Only before the first audio arrives. Later on, the same notification can mean the device was
+    /// unplugged, and restarting could carry on recording from whichever input replaced it. That is
+    /// left to the stall monitor, which stops and keeps the recording so far.
+    private func observeConfigurationChanges() {
+        stopObservingConfigurationChanges()
+        configurationChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in await self?.restartIfStoppedBeforeFirstAudio() }
+        }
+    }
+
+    private func stopObservingConfigurationChanges() {
+        if let configurationChangeObserver {
+            NotificationCenter.default.removeObserver(configurationChangeObserver)
+        }
+        configurationChangeObserver = nil
+    }
+
+    private func restartIfStoppedBeforeFirstAudio() async {
+        guard await writer.framesWritten == 0, state == .recording, !engine.isRunning else { return }
+        do {
+            try engine.start()
+        } catch {
+            await recordingFailed(with: error)
         }
     }
 
@@ -224,6 +262,7 @@ final class RecordingSession: ObservableObject {
         guard state != .idle else { return }
         stallMonitorTask?.cancel()
         stallMonitorTask = nil
+        stopObservingConfigurationChanges()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         // Drain every buffer the tap already delivered before closing the file, so the
@@ -248,11 +287,11 @@ final class RecordingSession: ObservableObject {
     /// fast as one at frame zero. Frame counting, not amplitude: genuine silence still delivers
     /// frames and never trips this.
     ///
-    /// Deliberately doesn't observe `AVAudioEngineConfigurationChangeNotification`: that fires for
-    /// plenty of benign reasons (unrelated devices connecting elsewhere, transparent sample-rate
-    /// renegotiation) and reacting to it directly risks stopping a perfectly healthy recording.
-    /// Frame delivery is the ground truth for "is this still working," so it's the only signal
-    /// used here.
+    /// Doesn't stop on `AVAudioEngineConfigurationChange`: that fires for plenty of benign reasons
+    /// (unrelated devices connecting elsewhere, transparent sample-rate renegotiation) and reacting
+    /// to it directly risks stopping a perfectly healthy recording. Frame delivery is the ground
+    /// truth for "is this still working," so it's the only signal used here. (The notification is
+    /// used for one thing, getting started: see `observeConfigurationChanges`.)
     private func startStallMonitor() {
         stallMonitorTask?.cancel()
         stallMonitorTask = Task { [weak self] in
@@ -288,6 +327,7 @@ final class RecordingSession: ObservableObject {
         guard state != .idle else { return }
         stallMonitorTask?.cancel()
         stallMonitorTask = nil
+        stopObservingConfigurationChanges()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         bufferFeed = nil
