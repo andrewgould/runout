@@ -19,7 +19,3 @@ lossless FLAC files. For macOS 14 or later, on Apple silicon and Intel.
   removal.
 - **Projects** keep every full-side recording, so you can split or tag again without playing the
   record again.
-
-Known problem: choosing an input other than the Mac's default may record nothing, in which case
-Runout stops with an error after about two seconds. If that happens, make your interface the default
-in System Settings → Sound → Input.
