@@ -12,19 +12,21 @@ Runout is built following the milestone plan in [`docs/ROADMAP.md`](docs/ROADMAP
 
 ## Releasing (maintainer only)
 
-Pushing a tag matching `v*` (e.g. `v1.4.0`) triggers `.github/workflows/release.yml`, which builds `RunoutMac`, signs it with a **Developer ID Application** certificate, notarizes it with Apple, staples the notarization ticket, packages a DMG, and attaches it to a GitHub Release. This requires an **active Apple Developer Program membership ($99/year)** — a real, ongoing cost, not a one-time setup step (see `docs/FEATURES.md` §5). Without this, Gatekeeper blocks the app on every Mac that isn't the one that built it, since Runout ships outside the Mac App Store.
+1. Add a `## X.Y.Z` section to [`CHANGELOG.md`](CHANGELOG.md) saying what changed for someone using the app. It becomes the release notes, and the workflow refuses to release without it. Get it onto `main` before tagging: the workflow reads the changelog as it is at the tag.
+2. Check the package locally: `scripts/package-mac.sh X.Y.Z` builds `build/Runout-X.Y.Z.dmg`. Without a `SIGN_IDENTITY` it's signed ad hoc, which is fine for trying it on the same Mac but not for sharing.
+3. From an up-to-date `main`, push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
-The workflow expects these repository secrets to already be configured (Settings → Secrets and variables → Actions):
+The tag triggers `.github/workflows/release.yml`, which runs the tests, then uses the same script to build `RunoutMac`, sign it with a **Developer ID Application** certificate, notarize it with Apple and package a DMG, and attaches that to a GitHub Release. The tag is the only place the version is set; the build number is the commit count.
+
+This requires an **active Apple Developer Program membership ($99/year)** — a real, ongoing cost, not a one-time setup step (see `docs/FEATURES.md` §5). Without it, Gatekeeper blocks the app on other Macs, since Runout ships outside the Mac App Store. Use a certificate from the membership of whoever is publishing Runout, never an employer's.
+
+The workflow expects these repository secrets (Settings → Secrets and variables → Actions):
 
 | Secret | What it is |
 | --- | --- |
 | `BUILD_CERTIFICATE_BASE64` | Your Developer ID Application certificate + private key, exported from Keychain Access as a `.p12`, then base64-encoded (`base64 -i cert.p12 \| pbcopy`) |
 | `BUILD_CERTIFICATE_PASSWORD` | The password you set when exporting that `.p12` |
-| `KEYCHAIN_PASSWORD` | Any password — protects the temporary keychain created just for the CI run, discarded after |
-| `APPLE_TEAM_ID` | Your Apple Developer Team ID (Membership page on developer.apple.com) |
 | `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_BASE64` | An App Store Connect API key with the Developer role (Users and Access → Integrations → App Store Connect API), used by `notarytool` instead of an Apple ID + app-specific password. `APP_STORE_CONNECT_API_KEY_BASE64` is the downloaded `.p8` file's contents, base64-encoded |
-
-Version numbers aren't otherwise tracked anywhere in the repo — the tag itself is the source of truth for a release's version.
 
 ## Filing issues
 
