@@ -36,10 +36,12 @@ final class MetadataSession: ObservableObject {
             self.coverArtURL = url
         }
 
-        var all = document.project.tracks
-        all.removeAll { $0.sideID == sideID }
-        all.append(contentsOf: reconciled)
-        document.project.tracks = all
+        // Only when the markers really did change the tracks. Views create sessions while they're
+        // being drawn, and writing to the document makes them draw again, so an unconditional
+        // write here can loop forever.
+        if reconciled != existingTracksForSide {
+            pushTracksToDocument()
+        }
     }
 
     /// Rebuilds the track list from the current marker-derived ranges, preserving existing
@@ -107,6 +109,9 @@ final class MetadataSession: ObservableObject {
     // MARK: - Cover art
 
     func setCoverArt(fromFileAt sourceURL: URL) {
+        // An image picked from outside the app's container can't be read without asking first.
+        let isAccessing = sourceURL.startAccessingSecurityScopedResource()
+        defer { if isAccessing { sourceURL.stopAccessingSecurityScopedResource() } }
         do {
             let data = try Data(contentsOf: sourceURL)
             try storeCoverArt(data, fileExtension: sourceURL.pathExtension.isEmpty ? "jpg" : sourceURL.pathExtension)

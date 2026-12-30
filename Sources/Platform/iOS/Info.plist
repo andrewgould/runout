@@ -61,8 +61,8 @@
 			<string>Runout Project</string>
 			<key>UTTypeConformsTo</key>
 			<array>
-				<string>public.package</string>
-				<string>public.data</string>
+				<string>com.apple.package</string>
+				<string>public.composite-content</string>
 			</array>
 			<key>UTTypeTagSpecification</key>
 			<dict>

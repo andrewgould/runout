@@ -7,23 +7,22 @@ struct ExportView: View {
     @ObservedObject var document: RunoutDocument
     let sideID: UUID?
 
-    @State private var totalSampleCount: Int64?
-    @State private var bitDepth: Int?
-    @State private var recordingFileURL: URL?
+    /// Created by `load`, never while the view is being drawn: creating a `MetadataSession` can
+    /// write to the document, which would draw this view again.
+    private struct Loaded {
+        let sideID: UUID
+        let metadata: MetadataSession
+        let session: ExportSession
+    }
+
+    @State private var loaded: Loaded?
     @State private var errorMessage: String?
-    @State private var loadedForSideID: UUID?
 
     var body: some View {
         Group {
             if let sideID, let side = document.project.sides.first(where: { $0.id == sideID }) {
-                if loadedForSideID == sideID, let totalSampleCount, let bitDepth, let recordingFileURL {
-                    ExportWorkspaceView(
-                        document: document,
-                        sideID: sideID,
-                        recordingFileURL: recordingFileURL,
-                        totalSampleCount: totalSampleCount,
-                        bitDepth: bitDepth
-                    )
+                if let loaded, loaded.sideID == sideID {
+                    ExportWorkspaceView(metadata: loaded.metadata, session: loaded.session)
                 } else if let errorMessage {
                     PlaceholderScreen(title: "Couldn't Load Recording", systemImage: "exclamationmark.triangle", message: errorMessage)
                 } else {
@@ -53,10 +52,15 @@ struct ExportView: View {
                 let depth = try FlacMetadataWriter.readBitDepth(ofFileAt: fileURL)
                 return (file.length, depth)
             }.value
-            recordingFileURL = fileURL
-            totalSampleCount = length
-            bitDepth = depth
-            loadedForSideID = side.id
+            let metadata = MetadataSession(document: document, sideID: side.id, totalSampleCount: length)
+            let session = ExportSession(
+                recordingURL: fileURL,
+                bitDepth: depth,
+                tracks: metadata.tracks,
+                albumMetadata: metadata.albumMetadata,
+                coverArtURL: metadata.coverArtURL
+            )
+            loaded = Loaded(sideID: side.id, metadata: metadata, session: session)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -64,32 +68,9 @@ struct ExportView: View {
 }
 
 private struct ExportWorkspaceView: View {
-    let document: RunoutDocument
-    let sideID: UUID
-    let recordingFileURL: URL
-    let totalSampleCount: Int64
-    let bitDepth: Int
-
-    @StateObject private var metadata: MetadataSession
-    @StateObject private var session: ExportSession
+    @ObservedObject var metadata: MetadataSession
+    @ObservedObject var session: ExportSession
     @State private var isChoosingDestination = false
-
-    init(document: RunoutDocument, sideID: UUID, recordingFileURL: URL, totalSampleCount: Int64, bitDepth: Int) {
-        self.document = document
-        self.sideID = sideID
-        self.recordingFileURL = recordingFileURL
-        self.totalSampleCount = totalSampleCount
-        self.bitDepth = bitDepth
-        let metadataSession = MetadataSession(document: document, sideID: sideID, totalSampleCount: totalSampleCount)
-        _metadata = StateObject(wrappedValue: metadataSession)
-        _session = StateObject(wrappedValue: ExportSession(
-            recordingURL: recordingFileURL,
-            bitDepth: bitDepth,
-            tracks: metadataSession.tracks,
-            albumMetadata: metadataSession.albumMetadata,
-            coverArtURL: metadataSession.coverArtURL
-        ))
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -115,7 +96,7 @@ private struct ExportWorkspaceView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .fileImporter(isPresented: $isChoosingDestination, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
-                session.destinationFolder = url
+                session.chooseDestination(url)
             }
         }
     }
@@ -124,11 +105,12 @@ private struct ExportWorkspaceView: View {
         HStack {
             Text("Destination:")
                 .foregroundStyle(.secondary)
-            Text(session.destinationFolder.path)
+            Text(session.destinationDescription)
                 .font(.system(.body, design: .monospaced))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Button("Choose…") { isChoosingDestination = true }
+                .disabled(session.isExporting)
         }
     }
 
@@ -153,7 +135,7 @@ private struct ExportWorkspaceView: View {
     private var formatSummary: some View {
         // Not "no re-encode": the slice is decoded and losslessly re-encoded, and a fade (if
         // enabled) alters samples at each track's edges — see docs/IMPROVEMENT_PLAN.md P3.
-        Text("FLAC · lossless · \(bitDepth)-bit")
+        Text("FLAC · lossless · \(session.bitDepth)-bit")
             .font(.caption)
             .foregroundStyle(.secondary)
     }
@@ -167,7 +149,7 @@ private struct ExportWorkspaceView: View {
                     .frame(width: 140)
                 Text("\(Int(session.fadeDurationMilliseconds)) ms")
                     .font(.system(.body, design: .monospaced))
-                    .frame(width: 50, alignment: .leading)
+                    .frame(width: 72, alignment: .leading)
             }
 
             Toggle("Reduce clicks/pops", isOn: $session.declickEnabled)

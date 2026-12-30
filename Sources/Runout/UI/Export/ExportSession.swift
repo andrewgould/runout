@@ -12,7 +12,7 @@ enum TrackExportStatus: Equatable {
 /// the rest of the batch — see docs/FEATURES.md §4.
 @MainActor
 final class ExportSession: ObservableObject {
-    @Published var destinationFolder: URL
+    @Published private(set) var destinationFolder: URL
     @Published var fileNameTemplate: String = FileNameTemplate.defaultTemplate
     @Published var overwriteBehavior: OverwriteBehavior = .appendNumber
     /// Short fade-in/out at each track's start/end (docs/FEATURES.md §2) — a second line of
@@ -30,6 +30,8 @@ final class ExportSession: ObservableObject {
     let tracks: [Track]
     let albumMetadata: AlbumMetadata
     let coverArtURL: URL?
+    /// The folder picked by the user that access is currently held for, if any.
+    private var accessedFolder: URL?
 
     init(recordingURL: URL, bitDepth: Int, tracks: [Track], albumMetadata: AlbumMetadata, coverArtURL: URL?) {
         self.recordingURL = recordingURL
@@ -38,12 +40,52 @@ final class ExportSession: ObservableObject {
         self.albumMetadata = albumMetadata
         self.coverArtURL = coverArtURL
 
-        let musicDirectory = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let albumFolderName = albumMetadata.albumTitle.isEmpty ? "Untitled Album" : albumMetadata.albumTitle
-        self.destinationFolder = musicDirectory.appendingPathComponent("Runout", isDirectory: true).appendingPathComponent(albumFolderName, isDirectory: true)
+        self.destinationFolder = Self.defaultDestination(albumTitle: albumMetadata.albumTitle)
 
         for track in tracks { statuses[track.id] = .queued }
+    }
+
+    deinit {
+        accessedFolder?.stopAccessingSecurityScopedResource()
+    }
+
+    /// Somewhere the user can find without having chosen it. On iPad that's this app's own folder
+    /// in Files: every other directory in the container is invisible to them. On the Mac it's the
+    /// Music folder, which the sandbox only allows because of the assets.music entitlement.
+    static func defaultDestination(albumTitle: String) -> URL {
+        #if os(iOS)
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Exports", isDirectory: true)
+        #else
+        // Resolved, because in the sandbox this is a link inside the app's container.
+        let base = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0]
+            .resolvingSymlinksInPath()
+            .appendingPathComponent("Runout", isDirectory: true)
+        #endif
+        let folderName = FileNameTemplate.sanitizeForFilesystem(albumTitle.isEmpty ? "Untitled Album" : albumTitle)
+        return base.appendingPathComponent(folderName, isDirectory: true)
+    }
+
+    /// Export to a folder from the system picker. Access to one outside the app's container has to
+    /// be asked for, and held for as long as it might be written to.
+    func chooseDestination(_ folder: URL) {
+        // A running export is still writing to the current folder, so its access has to stay.
+        guard !isExporting else { return }
+        accessedFolder?.stopAccessingSecurityScopedResource()
+        accessedFolder = folder.startAccessingSecurityScopedResource() ? folder : nil
+        destinationFolder = folder
+    }
+
+    /// `destinationFolder` as shown to the user. A container path means nothing on an iPad, so
+    /// there it's named the way Files shows it.
+    var destinationDescription: String {
+        #if os(iOS)
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path
+        guard destinationFolder.path.hasPrefix(documents) else { return destinationFolder.lastPathComponent }
+        return "On My iPad/Runout" + destinationFolder.path.dropFirst(documents.count)
+        #else
+        return destinationFolder.path
+        #endif
     }
 
     func status(for track: Track) -> TrackExportStatus {

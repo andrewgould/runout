@@ -2,7 +2,7 @@
 
 Rip vinyl records to FLAC on macOS and iPadOS — record a side, split it into tracks on a waveform, tag each track, export lossless FLAC files.
 
-![Recording screen](assets/mockups/01-recording.png)
+![Tagging an album](assets/screenshots/03-metadata.png)
 
 Runout is for personal archival of vinyl you own, the same use case as any CD-ripping tool. It captures line-level audio from a turntable/phono preamp, writes it losslessly, and never re-encodes or lossily transcodes anything along the way.
 
@@ -21,13 +21,13 @@ See [`docs/FEATURES.md`](docs/FEATURES.md) for the full feature spec, including 
 
 | Record | Split into tracks |
 |---|---|
-| ![Recording](assets/mockups/01-recording.png) | ![Waveform editor](assets/mockups/02-waveform-editor.png) |
+| ![Recording](assets/screenshots/01-recording.png) | ![Waveform editor](assets/screenshots/02-waveform-editor.png) |
 
 | Tag | Export |
 |---|---|
-| ![Metadata](assets/mockups/03-metadata.png) | ![Export](assets/mockups/04-export.png) |
+| ![Metadata](assets/screenshots/03-metadata.png) | ![Export](assets/screenshots/04-export.png) |
 
-(These are layout wireframes used to drive implementation, not final screenshots — see [`docs/UI_SPEC.md`](docs/UI_SPEC.md). Once the app is running, this section should be updated with real screenshots.)
+(On an iPad, with a made-up album. The Mac app has the same four screens.)
 
 ## Status
 

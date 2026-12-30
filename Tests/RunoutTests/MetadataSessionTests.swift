@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Runout
 
@@ -40,6 +41,21 @@ final class MetadataSessionTests: XCTestCase {
         XCTAssertEqual(session.tracks.map { $0.startSample..<$0.endSample }, [0..<300, 300..<700, 700..<1000])
         XCTAssertEqual(session.tracks.map(\.trackNumber), [1, 2, 3])
         XCTAssertEqual(session.tracks.map(\.title), ["Track 1", "Track 2", "Track 3"])
+    }
+
+    /// The export screen used to hang: drawing it created a session, which wrote to the document,
+    /// which drew it again. A session that changes nothing has to leave the document alone.
+    func testReopeningASessionDoesNotWriteToTheDocument() {
+        writeMarkers([300, 700])
+        _ = makeSession()
+
+        var changes = 0
+        let observation = document.objectWillChange.sink { changes += 1 }
+        let reopened = makeSession()
+        observation.cancel()
+
+        XCTAssertEqual(changes, 0)
+        XCTAssertEqual(document.project.tracks, reopened.tracks)
     }
 
     func testAlbumMetadataPersistsAcrossSessionInstances() {
