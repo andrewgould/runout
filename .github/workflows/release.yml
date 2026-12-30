@@ -1,112 +1,100 @@
 name: Release
 
-# Triggered by pushing a tag like "v1.4.0" (see CONTRIBUTING.md for the full release checklist).
-# Builds RunoutMac, signs it with a Developer ID Application certificate, notarizes it with
-# Apple, staples the ticket, packages a DMG, and attaches it to a GitHub Release — see
-# docs/FEATURES.md §5 for why this step exists (Gatekeeper blocks unsigned/unnotarized apps
-# distributed outside the Mac App Store).
+# Pushing a tag like "v0.1.0" builds, signs and notarizes the Mac app, then publishes it as a DMG on
+# a GitHub Release. See CONTRIBUTING.md for the checklist and the secrets this needs. Gatekeeper
+# blocks unsigned/unnotarized apps distributed outside the Mac App Store (docs/FEATURES.md §5).
 on:
   push:
     tags:
       - "v*"
 
+permissions:
+  contents: write
+
 jobs:
-  build-sign-notarize:
+  release:
     runs-on: macos-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the build number is the commit count
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Take the release notes from the changelog
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## $version" '$0 == v {found=1; next} /^## / {found=0} found' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::CHANGELOG.md has no '## $version' section"
+            exit 1
+          fi
 
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Import Developer ID certificate
+      - name: Check the signing secrets are set
         env:
           BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
           BUILD_CERTIFICATE_PASSWORD: ${{ secrets.BUILD_CERTIFICATE_PASSWORD }}
-          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-        run: |
-          set -euo pipefail
-          KEYCHAIN_PATH="$RUNNER_TEMP/release-signing.keychain-db"
-          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
-
-          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$CERTIFICATE_PATH"
-
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERTIFICATE_PATH" -P "$BUILD_CERTIFICATE_PASSWORD" -A \
-            -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | sed 's/"//g')
-
-      - name: Archive and export a signed app
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          xcodebuild archive \
-            -project Runout.xcodeproj -scheme RunoutMac -configuration Release \
-            -archivePath "$RUNNER_TEMP/Runout.xcarchive" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic
-
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-              <key>method</key>
-              <string>developer-id</string>
-              <key>teamID</key>
-              <string>${APPLE_TEAM_ID}</string>
-              <key>signingStyle</key>
-              <string>automatic</string>
-          </dict>
-          </plist>
-          PLIST
-
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/Runout.xcarchive" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
-
-      - name: Notarize
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
         run: |
-          set -euo pipefail
-          API_KEY_PATH="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
-          echo -n "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode -o "$API_KEY_PATH"
+          missing=0
+          for name in BUILD_CERTIFICATE_BASE64 BUILD_CERTIFICATE_PASSWORD APP_STORE_CONNECT_API_KEY_ID \
+                      APP_STORE_CONNECT_API_ISSUER_ID APP_STORE_CONNECT_API_KEY_BASE64; do
+            if [ -z "${!name}" ]; then echo "::error::Secret $name isn't set (see CONTRIBUTING.md)"; missing=1; fi
+          done
+          exit $missing
 
-          ditto -c -k --keepParent "$RUNNER_TEMP/export/Runout.app" "$RUNNER_TEMP/Runout.zip"
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-          xcrun notarytool submit "$RUNNER_TEMP/Runout.zip" \
-            --key "$API_KEY_PATH" --key-id "$APP_STORE_CONNECT_API_KEY_ID" \
-            --issuer "$APP_STORE_CONNECT_API_ISSUER_ID" --team-id "$APPLE_TEAM_ID" \
-            --wait
+      - name: Run unit tests
+        run: |
+          xcodegen generate
+          xcodebuild -project Runout.xcodeproj -scheme RunoutMacTests \
+            -destination 'platform=macOS' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO test
 
-          xcrun stapler staple "$RUNNER_TEMP/export/Runout.app"
-
-      - name: Build DMG
+      - name: Import the Developer ID certificate
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          BUILD_CERTIFICATE_PASSWORD: ${{ secrets.BUILD_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-          DMG_NAME="Runout-${VERSION}.dmg"
-          hdiutil create -volname "Runout ${VERSION}" -srcfolder "$RUNNER_TEMP/export/Runout.app" \
-            -ov -format UDZO "$RUNNER_TEMP/$DMG_NAME"
-          echo "DMG_PATH=$RUNNER_TEMP/$DMG_NAME" >> "$GITHUB_ENV"
-          echo "DMG_NAME=$DMG_NAME" >> "$GITHUB_ENV"
+          keychain="$RUNNER_TEMP/release-signing.keychain-db"
+          certificate="$RUNNER_TEMP/developer-id.p12"
+          password="$(uuidgen)" # only has to last as long as this job
+          base64 --decode -o "$certificate" <<<"$BUILD_CERTIFICATE_BASE64"
+
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -P "$BUILD_CERTIFICATE_PASSWORD" -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$certificate"
+
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2; exit}')"
+          if [ -z "$identity" ]; then
+            echo "::error::BUILD_CERTIFICATE_BASE64 doesn't hold a valid Developer ID Application identity"
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Build, sign, notarize and package
+        env:
+          NOTARY_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          NOTARY_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          export NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          base64 --decode -o "$NOTARY_KEY_PATH" <<<"$NOTARY_KEY_BASE64"
+          scripts/package-mac.sh "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/out"
 
       - name: Create GitHub Release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$DMG_PATH" \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/out/Runout-${GITHUB_REF_NAME#v}.dmg" \
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
