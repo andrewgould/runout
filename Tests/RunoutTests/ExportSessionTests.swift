@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Runout
 
@@ -30,12 +31,17 @@ final class ExportSessionTests: XCTestCase {
         )
         session.chooseDestination(folder)
 
-        let export = Task { await session.exportAll() }
-        while !session.isExporting { await Task.yield() }
-        session.chooseDestination(FileManager.default.temporaryDirectory)
-        XCTAssertEqual(session.destinationFolder, folder)
+        // Called synchronously as the track starts, so the batch can't have finished by then.
+        var destinationDuringExport: URL?
+        let observation = session.$statuses.sink { statuses in
+            guard statuses.values.contains(.exporting) else { return }
+            session.chooseDestination(FileManager.default.temporaryDirectory)
+            destinationDuringExport = session.destinationFolder
+        }
+        await session.exportAll()
+        observation.cancel()
+        XCTAssertEqual(destinationDuringExport, folder)
 
-        await export.value
         session.chooseDestination(FileManager.default.temporaryDirectory)
         XCTAssertEqual(session.destinationFolder, FileManager.default.temporaryDirectory)
     }
